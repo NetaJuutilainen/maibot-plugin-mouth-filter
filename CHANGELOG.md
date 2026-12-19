@@ -2,6 +2,13 @@
 
 > 版本号策略：0.x 为测试期；**1.0.0 起为正式发布版**，后续按 1.x 语义化推进。
 
+## 1.1.1（2026-12-19）
+
+- **文档与资源优化**：
+  - README 全部图片 CDN 由 `cdn.jsdmirror.com` 迁移至 `cdn.jsdelivr.net`（含亮/暗色头图、展示图与 QQ 群二维码），修复 GitHub Camo 缓存截断导致头图裂图的问题；
+  - 优化 `assets/readme/hero-day.svg` 与 `assets/readme/hero-night.svg`：移除 `<image>` 上重复的 `href` 内联副本（保留单份 `xlink:href`），并将内嵌不透明 340×340 头像重编码为 JPEG（体积由 ~780 KB 缩减至 ~109 KB，降幅约 86%）；
+  - 无插件功能逻辑变更。
+
 ## 1.1.0（2026-11-24）
 
 - **单一词表（方案 A）**：取消隐藏的 `data/base_words.json` 并集机制，将精修后的默认词表直接内置为 WebUI `[filter].filter_words` 的默认值，用户可在 WebUI 直接查看、增删、清空任意词条，保存即热生效。

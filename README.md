@@ -2,15 +2,15 @@
 
   <!-- Hero Banner (亮/暗色主题自适应) -->
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/readme/hero-night.svg">
-    <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/readme/hero-day.svg" alt="麦麦不要说辣个啦 · MaiBot Mouth Filter" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/readme/hero-night.svg">
+    <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/readme/hero-day.svg" alt="麦麦不要说辣个啦 · MaiBot Mouth Filter" width="100%">
   </picture>
 
   <br/>
 
   <!-- Badges -->
   <p>
-    <img src="https://img.shields.io/badge/Version-1.1.0-e11d48?style=flat-square&labelColor=1e293b" alt="Version 1.1.0">
+    <img src="https://img.shields.io/badge/Version-1.1.1-e11d48?style=flat-square&labelColor=1e293b" alt="Version 1.1.1">
     <img src="https://img.shields.io/badge/MaiBot-%3E%3D1.3.0-be123c?style=flat-square&labelColor=1e293b" alt="MaiBot >= 1.3.0">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square&labelColor=1e293b" alt="License: MIT"></a>
     <img src="https://img.shields.io/github/stars/NetaJuutilainen/maibot-plugin-mouth-filter?label=Stars&color=eab308&style=flat-square&labelColor=1e293b" alt="Stars">
@@ -20,7 +20,7 @@
   <p>
     <b>Neuro-sama 式嘴替打码</b> —— 该说的照说，脏的地方自动消音<br/>
     <b>词表驱动 · 零 Token 成本 · 微秒级延迟 · 零第三方依赖</b>（纯 Python 标准库）<br/>
-    <sub>插件 ID：<code>NetaJuutilainen.mai-mouth-filter</code> · 当前版本 <b>1.1.0</b> · 宿主 1.3.0 ~ 1.4.99 · SDK 2.5.0 ~ 2.23.99</sub>
+    <sub>插件 ID：<code>NetaJuutilainen.mai-mouth-filter</code> · 当前版本 <b>1.1.1</b> · 宿主 1.3.0 ~ 1.4.99 · SDK 2.5.0 ~ 2.23.99</sub>
   </p>
 
   <!-- Quick Navigation -->
@@ -187,8 +187,8 @@ python tests/test_core.py   # 46 条离线单测，零依赖直接跑
 > 灵感来源：[Vedal](https://github.com/vedal) 与他的 AI 主播 **Neuro-sama** —— 那个一边满嘴跑火车、一边被 `filtered.` 哔掉的家伙。本插件就是把这套"出口消音"搬到了麦麦身上。
 
 <div align="center">
-  <a href="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/showcase.png">
-    <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/showcase.png" width="380" alt="Neuro-sama (filtered.)">
+  <a href="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/showcase.png">
+    <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-plugin-mouth-filter@main/assets/showcase.png" width="380" alt="Neuro-sama (filtered.)">
   </a>
   <br/>
   <sub><b>Neuro-sama</b>（<code>filtered.</code>）</sub>
@@ -206,7 +206,7 @@ python tests/test_core.py   # 46 条离线单测，零依赖直接跑
     <td align="center" width="50%">
       <br/>
       <b>🐧 QQ 交流与插件测试群</b><br/><br/>
-      <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/Maibot_plugin_qq_group_daily_analysis@main/assets/readme/qq-group-qr.webp" width="210" alt="QQ 交流与插件测试群 556461602"><br/><br/>
+      <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/Maibot_plugin_qq_group_daily_analysis@main/assets/readme/qq-group-qr.webp" width="210" alt="QQ 交流与插件测试群 556461602"><br/><br/>
       群号：<code>556461602</code><br/>
       <sub>插件使用交流 · 词表分享 · 新版合成测试体验</sub>
       <br/><br/>

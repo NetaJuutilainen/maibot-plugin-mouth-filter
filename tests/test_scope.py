@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("mouth_filter_plugin_test", PLUGIN_DIR / "plugin.py")
@@ -23,80 +26,110 @@ class DummyLogger:
 
 
 async def main() -> None:
-    # 1. 默认配置向后兼容（空白名单 + 空黑名单 + 私聊开启）
-    default_cfg = mod.MouthFilterConfig()
-    assert default_cfg.filter.whitelist_groups == []
-    assert default_cfg.filter.blacklist_groups == []
-    assert default_cfg.filter.enable_private is True
+    manifest = json.loads((PLUGIN_DIR / "_manifest.json").read_text(encoding="utf-8"))
+    assert "chat.get_all_streams" in manifest["capabilities"]
 
     plugin = mod.MouthFilterPlugin()
-    plugin._plugin_config_instance = default_cfg
-
-    async def fake_get_all_streams():
-        return [
-            {"stream_id": "cold_allow_stream", "group_id": "10001", "is_group_session": True},
-            {"stream_id": "cold_other_stream", "group_id": "10002", "is_group_session": True},
-            {"stream_id": "cold_priv_stream", "group_id": "", "is_group_session": False},
-        ]
-
+    plugin._plugin_config_instance = mod.MouthFilterConfig()
+    streams = [
+        {"stream_id": "allow", "group_id": "10001", "is_group_session": True},
+        {"session_id": "other", "group_id": 10002, "is_group_session": True},
+        SimpleNamespace(stream_id="priv", group_id="", is_group_session=False),
+    ]
+    get_streams = AsyncMock(return_value=streams)
     plugin._ctx = SimpleNamespace(
         logger=DummyLogger(),
-        chat=SimpleNamespace(get_all_streams=fake_get_all_streams),
+        chat=SimpleNamespace(get_all_streams=get_streams),
     )
 
-    # 默认配置下群聊、私聊、未知会话均保持原有过滤行为
-    res_def = await plugin.hook_before_post_process(response="你个傻逼", session_id="unknown_sid")
-    assert res_def and "傻逼" not in res_def["modified_kwargs"]["response"]
-    print("[OK] 1. 默认配置完全向后兼容")
+    async def reply(sid: str, **kwargs):
+        return await plugin.hook_before_post_process(response="你个傻逼", session_id=sid, **kwargs)
 
-    # 2. 启用分群白名单（仅 10001）+ 关闭私聊
-    scoped_cfg = mod.MouthFilterConfig.model_validate({
-        "filter": {
-            "whitelist_groups": ["10001"],
-            "blacklist_groups": [],
-            "enable_private": False,
-        }
-    })
-    plugin._plugin_config_instance = scoped_cfg
+    cfg = plugin.config.filter
+    assert cfg.whitelist_groups == cfg.blacklist_groups == []
+    assert cfg.enable_private is True
+    with patch.object(plugin, "_resolve_session_scope", new_callable=AsyncMock) as resolve:
+        result = await reply("unknown")
+        assert result and "傻逼" not in result["modified_kwargs"]["response"]
+        resolve.assert_not_awaited()
+    get_streams.assert_not_awaited()
+    print("[OK] 1. 声明查流能力，默认配置直接过滤且不查流")
 
-    await plugin.hook_track_session({
-        "session_id": "sid_10001",
-        "message_info": {"group_info": {"group_id": "10001"}, "additional_config": {}},
-    })
-    res_allow = await plugin.hook_before_post_process(response="你个傻逼", session_id="sid_10001")
-    assert res_allow and res_allow["action"] == "continue"
-    assert "傻逼" not in res_allow["modified_kwargs"]["response"]
-    print("[OK] 2. 白名单群 10001 正常触发打码")
+    plugin._plugin_config_instance = mod.MouthFilterConfig.model_validate(tomllib.loads("""
+        [filter]
+        whitelist_groups = [10001, " 10003 ", " "]
+        blacklist_groups = [10003, " 10004 "]
+    """))
+    cfg = plugin.config.filter
+    assert cfg.whitelist_groups == ["10001", "10003"]
+    assert cfg.blacklist_groups == ["10003", "10004"]
+    assert await reply("direct", group_id=10003) is None
+    get_streams.assert_not_awaited()
+    print("[OK] 2. 整型群号与空白归一化，直传群号免查流，黑名单优先")
 
-    for gid in ("10002", "10003"):
-        sid = f"sid_{gid}"
-        await plugin.hook_track_session({
-            "session_id": sid,
-            "message_info": {"group_info": {"group_id": gid}, "additional_config": {}},
-        })
-        res_other = await plugin.hook_before_post_process(response="你个傻逼", session_id=sid)
-        assert res_other is None, f"群 {gid} 应放行，实际返回 {res_other}"
-    print("[OK] 3. 非白名单群 (10002, 10003) 直接放行")
+    result = await reply(" allow ")
+    assert result and result["action"] == "continue"
+    assert "傻逼" not in result["modified_kwargs"]["response"]
+    assert await reply("other") is None
+    assert await reply("priv") is not None
+    cfg.enable_private = False
+    assert await reply("priv") is None
+    get_streams.assert_awaited_once_with(platform="all_platforms")
+    print("[OK] 3. 冷启动一次查全平台，群聊和私聊独立生效，复用缓存")
 
-    await plugin.hook_track_session({
-        "session_id": "sid_priv",
-        "message_info": {"user_info": {"user_id": "20001"}, "additional_config": {}},
-    })
-    assert await plugin.hook_before_post_process(response="你个傻逼", session_id="sid_priv") is None
-    print("[OK] 4. 私聊 (enable_private=False) 直接放行")
+    cfg.whitelist_groups = []
+    cfg.blacklist_groups = []
+    assert await reply("priv") is None
+    assert await reply("other") is not None
+    cfg.enable_private = True
+    cfg.blacklist_groups = ["10002"]
+    assert await reply("other") is None
+    assert await reply("allow") is not None
+    get_streams.assert_awaited_once()
+    print("[OK] 4. 仅关闭私聊、仅配置黑名单均可独立生效")
 
-    # 5. 冷启动未入站缓存 -> 通过 get_all_streams 兜底解析
-    res_cold_allow = await plugin.hook_before_post_process(response="你个傻逼", session_id="cold_allow_stream")
-    assert res_cold_allow and "傻逼" not in res_cold_allow["modified_kwargs"]["response"]
-    assert await plugin.hook_before_post_process(response="你个傻逼", session_id="cold_other_stream") is None
-    assert await plugin.hook_before_post_process(response="你个傻逼", session_id="cold_priv_stream") is None
-    print("[OK] 5. 冷启动通过 get_all_streams 兜底解析准确分流")
+    cfg.whitelist_groups = ["10001"]
+    get_streams.reset_mock()
+    with patch.object(mod, "monotonic", return_value=100.0) as now:
+        assert await reply("missing") is None
+        now.return_value += 29
+        assert await reply("missing") is None
+        get_streams.assert_awaited_once()
+        streams.append({"stream_id": "new", "group_id": "10001"})
+        assert await reply("new") is not None
+        assert get_streams.await_count == 2
+        now.return_value += 1
+        streams.append({"stream_id": "missing", "group_id": "10001"})
+        assert await reply("missing") is not None
+        assert get_streams.await_count == 3
+    print("[OK] 5. 未知会话放行，同一会话冷却 30 秒，新会话即时查询")
 
-    # 6. 未知会话保守放行 & 黑名单优先于白名单
-    assert await plugin.hook_before_post_process(response="你个傻逼", session_id="never_seen_sid") is None
-    plugin._plugin_config_instance.filter.blacklist_groups = ["10001"]
-    assert await plugin.hook_before_post_process(response="你个傻逼", session_id="sid_10001") is None
-    print("[OK] 6. 未知会话保守放行 & 黑名单优先于白名单")
+    get_streams.reset_mock()
+    get_streams.side_effect = [{"success": False, "error": "failed"}, RuntimeError("failed")]
+    assert await reply("error_dict") is None
+    assert await reply("error_dict") is None
+    assert await reply("error_rpc") is None
+    assert await reply("allow") is not None
+    assert get_streams.await_count == 2
+    print("[OK] 6. 非列表与异常按未知会话处理，保留已知映射")
+
+    async def delayed_streams(*, platform):
+        await asyncio.sleep(0)  # 模拟 RPC 等待，让并发回复同时遇到缓存未命中
+        return [
+            {"stream_id": "group_a", "group_id": "10001"},
+            {"stream_id": "group_b", "group_id": "10002"},
+        ]
+
+    cfg.blacklist_groups = []
+    get_streams.reset_mock()
+    get_streams.side_effect = delayed_streams
+    results = await asyncio.gather(reply("group_a"), reply("group_b"), reply("group_a"))
+    assert [bool(result) for result in results] == [True, False, True]
+    get_streams.assert_awaited_once_with(platform="all_platforms")
+    get_streams.reset_mock()
+    assert await asyncio.gather(reply("absent"), reply("absent")) == [None, None]
+    get_streams.assert_awaited_once_with(platform="all_platforms")
+    print("[OK] 7. 并发回复共享查流结果，同一未知会话只刷新一次")
 
     print("ALL_SCOPE_TESTS_PASSED")
 

@@ -138,6 +138,8 @@ plugins/NetaJuutilainen_mai-mouth-filter/
 | 排除群黑名单 | 空 | 这些群号永远不启用过滤（优先级高于白名单） |
 | 私聊启用过滤 | 开 | 关闭后私聊回复一律放行，不打码 |
 
+群白名单（`whitelist_groups`）只限制群聊，私聊过滤（`enable_private`）默认开启。若只想过滤指定群的回复，请填写群白名单，并将 `enable_private` 设为 `false`。
+
 ---
 
 <a id="常见问题"></a>

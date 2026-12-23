@@ -15,15 +15,18 @@ v1.1.0 起采用单一词表配置，全部规则均在 WebUI 直接可见与增
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import random
 import sys
 from pathlib import Path
+from time import monotonic
 from typing import Any, ClassVar
 
 from maibot_sdk import Field, HookHandler, MaiBotPlugin, PluginConfigBase
 from maibot_sdk.types import CONFIG_RELOAD_SCOPE_SELF, ErrorPolicy, HookMode, HookOrder
+from pydantic import field_validator
 
 _PLUGIN_DIR = Path(__file__).resolve().parent
 
@@ -126,6 +129,36 @@ class FilterSection(PluginConfigBase):
     log_triggers: bool = _ui_field(
         "记录每次触发（调试用）", "每次回复经过 Hook 都记一条长度对比，验证部署/排查用，平时建议关闭", default=False
     )
+    whitelist_groups: list[str] = _ui_field(
+        "启用群白名单",
+        "填群号后仅对白名单内的群启用过滤（如 [\"123456789\"]）；留空则默认对所有群生效",
+        default_factory=list,
+    )
+    blacklist_groups: list[str] = _ui_field(
+        "排除群黑名单",
+        "这些群号永远不启用过滤（优先级高于白名单）",
+        default_factory=list,
+    )
+    enable_private: bool = _ui_field(
+        "私聊启用过滤",
+        "关闭后私聊回复一律放行，不打码",
+        default=True,
+    )
+
+    @field_validator("whitelist_groups", "blacklist_groups", mode="before")
+    @classmethod
+    def normalize_group_ids(cls, value: Any) -> Any:
+        """兼容手写 TOML 的整数群号，忽略空白项。"""
+        if not isinstance(value, list):
+            return value
+        groups = []
+        for group in value:
+            if type(group) not in (int, str):
+                raise ValueError("群号必须是整数或字符串")
+            group_id = str(group).strip()
+            if group_id:
+                groups.append(group_id)
+        return groups
 
 
 class MouthFilterConfig(PluginConfigBase):
@@ -148,6 +181,10 @@ class MouthFilterPlugin(MaiBotPlugin):
         super().__init__()
         self._legacy_extra_words: list[str] = []
         self._legacy_extra_regexes: list[str] = []
+        # session_id -> (group_id, is_group) 映射缓存，供 before_post_process 判定分群启用
+        self._session_map: dict[str, tuple[str, bool]] = {}
+        self._retry_after: dict[str, float] = {}
+        self._refresh_lock = asyncio.Lock()
 
     def _handle_legacy_base_words(self) -> None:
         """兼容处理 1.0.x 遗留的 data/base_words.json：
@@ -190,13 +227,87 @@ class MouthFilterPlugin(MaiBotPlugin):
         self._handle_legacy_base_words()
         cfg = self.config.filter
         self.ctx.logger.info(
-            "麦麦不要说辣个啦（嘴替过滤器）已加载：过滤词表 %d 词 / %d 豁免词 / %d 正则，占位符池 %r，整句吞噬概率 %.0f%%",
+            "麦麦不要说辣个啦（嘴替过滤器）已加载：过滤词表 %d 词 / %d 豁免词 / %d 正则，占位符池 %r，整句吞噬概率 %.0f%%，分群白名单=%r，黑名单=%r，私聊=%s",
             len(cfg.filter_words or []) + len(self._legacy_extra_words),
             len(cfg.whitelist or []),
             len(cfg.regexes or []) + len(self._legacy_extra_regexes),
             list(cfg.replacements or []),
             float(cfg.whole_reply_chance or 0) * 100,
+            cfg.whitelist_groups,
+            cfg.blacklist_groups,
+            bool(cfg.enable_private),
         )
+
+    async def _refresh_session_map(self) -> None:
+        try:
+            streams = await self.ctx.chat.get_all_streams(platform="all_platforms")
+        except Exception as exc:
+            self.ctx.logger.debug("[嘴替过滤] 查询会话列表失败: %s", exc)
+            return
+
+        if not isinstance(streams, list):
+            self.ctx.logger.debug("[嘴替过滤] 查询会话列表未返回列表")
+            return
+        for st in streams:
+            if isinstance(st, dict):
+                sid = str(st.get("stream_id") or st.get("session_id") or "").strip()
+                gid = str(st.get("group_id") or "").strip()
+                is_group = bool(st.get("is_group_session", bool(gid)))
+            else:
+                sid = str(getattr(st, "stream_id", "") or getattr(st, "session_id", "") or "").strip()
+                gid = str(getattr(st, "group_id", "") or "").strip()
+                is_group = bool(getattr(st, "is_group_session", bool(gid)))
+            if sid:
+                self._session_map[sid] = (gid, is_group)
+
+    async def _resolve_session_scope(self, session_id: str, kwargs: dict[str, Any]) -> tuple[str, bool | None]:
+        """解析当前回复所属的 (group_id, is_group)；解析不到时返回 ('', None)。"""
+        direct_gid = str(kwargs.get("group_id") or "").strip()
+        if direct_gid:
+            if session_id:
+                self._session_map[session_id] = (direct_gid, True)
+            return direct_gid, True
+
+        if not session_id:
+            return "", None
+        if session_id in self._session_map:
+            return self._session_map[session_id]
+
+        # 并发回复共用一次查流结果。仅对查不到的会话冷却，避免新会话被误跳过。
+        async with self._refresh_lock:
+            if session_id in self._session_map:
+                return self._session_map[session_id]
+            now = monotonic()
+            if now < self._retry_after.get(session_id, 0):
+                return "", None
+            self._retry_after = {sid: end for sid, end in self._retry_after.items() if end > now}
+            await self._refresh_session_map()
+            if session_id in self._session_map:
+                return self._session_map[session_id]
+            self._retry_after[session_id] = monotonic() + 30
+            return "", None
+
+    def _is_scope_enabled(self, group_id: str, is_group: bool | None) -> bool:
+        """根据白名单/黑名单/私聊开关判定当前会话是否启用过滤。"""
+        cfg = self.config.filter
+        wl = cfg.whitelist_groups
+        bl = cfg.blacklist_groups
+        enable_private = cfg.enable_private
+
+        if is_group is False:
+            return enable_private
+
+        if is_group is True:
+            if group_id and group_id in bl:
+                return False
+            if wl:
+                return bool(group_id and group_id in wl)
+            return True
+
+        # 未能解析出群/私聊归属时：若设置了白名单或关闭了私聊，保守放行避免误伤
+        if wl or not enable_private:
+            return False
+        return True
 
     @HookHandler(
         "maisaka.reply.before_post_process",
@@ -214,7 +325,18 @@ class MouthFilterPlugin(MaiBotPlugin):
         if not isinstance(response, str) or not response:
             return None
 
+        session = str(kwargs.get("session_id") or "").strip()
         cfg = self.config.filter
+        if cfg.whitelist_groups or cfg.blacklist_groups or not cfg.enable_private:
+            group_id, is_group = await self._resolve_session_scope(session, kwargs)
+            if not self._is_scope_enabled(group_id, is_group):
+                if cfg.log_triggers:
+                    self.ctx.logger.info(
+                        "[嘴替过滤] 非启用范围，直接放行: session=%s group=%s is_group=%s",
+                        session, group_id or "-", is_group,
+                    )
+                return None
+
         pool = [str(r) for r in (cfg.replacements or []) if str(r).strip()] or ["*已过滤*"]
         words = [str(w) for w in (cfg.filter_words or [])] + self._legacy_extra_words
         regexes = [str(r) for r in (cfg.regexes or [])] + self._legacy_extra_regexes
@@ -225,7 +347,6 @@ class MouthFilterPlugin(MaiBotPlugin):
             self.ctx.logger.warning("[嘴替过滤] %d 条正则编译失败已跳过: %s", len(rules.invalid), rules.invalid)
 
         new_text, hits = filter_text(response, rules, pool)
-        session = str(kwargs.get("session_id") or "")
         if cfg.log_triggers:
             self.ctx.logger.info(
                 "[嘴替过滤] Hook 触发: session=%s 长度 %d→%d 命中 %d 条规则", session, len(response), len(new_text), len(hits)

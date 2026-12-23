@@ -2,6 +2,15 @@
 
 > 版本号策略：0.x 为测试期；**1.0.0 起为正式发布版**，后续按 1.x 语义化推进。
 
+## 1.2.0（2026-12-24）
+
+- **分群白名单 / 黑名单与私聊过滤开关**（PR #1，感谢 @lierkiller）：
+  - WebUI `[filter]` 新增 `whitelist_groups`（启用群白名单，留空对所有群生效）、`blacklist_groups`（排除群黑名单，优先级高于白名单）与 `enable_private`（私聊启用过滤，默认开启且与群白名单相互独立）；
+  - 手动编辑 `config.toml` 时兼容整数与字符串群号并自动去空白；默认配置完全向后兼容，直接走快路径、不触发额外查流；
+  - 按需调用 `ctx.chat.get_all_streams(platform="all_platforms")` 解析并缓存全平台会话归属，并发回复共享单次查流结果，未知/异常会话按会话冷却 30 秒，无入站消息额外开销；
+  - `_manifest.json` 补充声明 `"chat.get_all_streams"` 能力，`config_version` 升至 `1.2.0`（老版本升级时自动在 `config.toml` 补齐新字段）。
+  - 新增 `tests/test_scope.py`（7 组作用域与并发单测）。
+
 ## 1.1.1（2026-12-19）
 
 - **文档与资源优化**：
